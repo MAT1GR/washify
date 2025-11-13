@@ -7,13 +7,14 @@ import 'package:washify_app/screens/create_car_wash_page.dart';
 import 'package:washify_app/screens/edit_car_wash_page.dart';
 import 'package:washify_app/screens/main_page.dart';
 import 'package:washify_app/screens/manage_bookings_page.dart';
+import 'package:washify_app/screens/manage_car_wash_settings_page.dart';
 import 'package:washify_app/screens/manage_employees_page.dart';
 import 'package:washify_app/screens/manage_services_page.dart';
 import 'package:washify_app/widgets/custom_button.dart';
 
 class ManagerDashboardPage extends StatefulWidget {
   const ManagerDashboardPage({super.key});
-
+  
   @override
   State<ManagerDashboardPage> createState() => _ManagerDashboardPageState();
 }
@@ -193,6 +194,24 @@ class _ManagerDashboardPageState extends State<ManagerDashboardPage> {
               onTap: () {
                 Navigator.push(context, MaterialPageRoute(builder: (context) => EditCarWashPage(carWash: carWash)))
                     .then((_) => _refreshDashboard());
+              },
+            ),
+            _buildDashboardCard(
+              context: context,
+              icon: Icons.timer_outlined,
+              title: 'Horarios y Capacidad',
+              subtitle: 'Definir disponibilidad',
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => ManageCarWashSettingsPage(carWash: carWash),
+                  ),
+                ).then((result) {
+                  if (result == true) {
+                    _refreshDashboard();
+                  }
+                });
               },
             ),
           ],

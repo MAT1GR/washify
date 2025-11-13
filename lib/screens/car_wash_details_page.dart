@@ -39,6 +39,51 @@ class _CarWashDetailsPageState extends State<CarWashDetailsPage> {
     }
   }
 
+  Future<String?> _validateBooking(DateTime bookingTime) async {
+    // 1. Validar horario de atención
+    final openingTime = widget.carWash.openingTimeOfDay;
+    final closingTime = widget.carWash.closingTimeOfDay;
+    final capacity = widget.carWash.capacityPerHour;
+
+    if (openingTime == null || closingTime == null || capacity == null) {
+      return 'Este lavadero no ha configurado sus horarios o capacidad.';
+    }
+
+    final timeOfDay = TimeOfDay.fromDateTime(bookingTime);
+    final datePart = DateTime(bookingTime.year, bookingTime.month, bookingTime.day);
+    final openingDateTime = datePart.add(Duration(hours: openingTime.hour, minutes: openingTime.minute));
+    final closingDateTime = datePart.add(Duration(hours: closingTime.hour, minutes: closingTime.minute));
+    final bookingTimeDateTime = datePart.add(Duration(hours: timeOfDay.hour, minutes: timeOfDay.minute));
+
+    if (bookingTimeDateTime.isBefore(openingDateTime) || bookingTimeDateTime.isAfter(closingDateTime)) {
+      return 'El horario seleccionado está fuera del horario de atención.';
+    }
+
+    // 2. Validar capacidad
+    final startOfHour = DateTime(bookingTime.year, bookingTime.month, bookingTime.day, bookingTime.hour);
+    final endOfHour = startOfHour.add(const Duration(hours: 1));
+
+    try {
+      final response = await _supabase
+          .from('bookings')
+          .select()
+          .eq('car_wash_id', widget.carWash.id)
+          .gte('booking_time', startOfHour.toIso8601String())
+          .lt('booking_time', endOfHour.toIso8601String());
+
+      final existingBookings = response.length;
+
+      if (existingBookings != null && existingBookings >= capacity) {
+        return 'No hay más cupos disponibles para esta hora.';
+      }
+    } catch (e) {
+      return 'Error al verificar la capacidad. Inténtalo de nuevo.';
+    }
+
+    return null; // Sin errores
+  }
+
+
   Future<void> _showBookingDialog(List<Service> services) async {
     final currentUser = _supabase.auth.currentUser;
     if (currentUser == null) {
@@ -50,13 +95,39 @@ class _CarWashDetailsPageState extends State<CarWashDetailsPage> {
 
     Service? selectedService = services.isNotEmpty ? services.first : null;
     DateTime selectedDate = DateTime.now();
-    TimeOfDay selectedTime = TimeOfDay.now();
+    TimeOfDay selectedTime = TimeOfDay.fromDateTime(DateTime.now().add(const Duration(hours: 1)));
+    String? validationError;
+    bool isValidating = true;
+
+    // Validar la hora inicial
+    Future<void> initialValidation() async {
+      final initialBookingTime = DateTime(selectedDate.year, selectedDate.month, selectedDate.day, selectedTime.hour, selectedTime.minute);
+      validationError = await _validateBooking(initialBookingTime);
+      isValidating = false;
+    }
+    
+    await initialValidation();
+
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
+            
+            Future<void> onDateTimeChanged() async {
+              setDialogState(() {
+                isValidating = true;
+                validationError = null;
+              });
+              final bookingTime = DateTime(selectedDate.year, selectedDate.month, selectedDate.day, selectedTime.hour, selectedTime.minute);
+              final error = await _validateBooking(bookingTime);
+              setDialogState(() {
+                validationError = error;
+                isValidating = false;
+              });
+            }
+
             return AlertDialog(
               title: const Text('Realizar Reserva'),
               content: SingleChildScrollView(
@@ -65,7 +136,7 @@ class _CarWashDetailsPageState extends State<CarWashDetailsPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     DropdownButtonFormField<Service>(
-                      initialValue: selectedService,
+                      value: selectedService,
                       items: services.map((service) {
                         return DropdownMenuItem<Service>(
                           value: service,
@@ -95,6 +166,7 @@ class _CarWashDetailsPageState extends State<CarWashDetailsPage> {
                             );
                             if (date != null) {
                               setDialogState(() => selectedDate = date);
+                              await onDateTimeChanged();
                             }
                           },
                         ),
@@ -108,18 +180,34 @@ class _CarWashDetailsPageState extends State<CarWashDetailsPage> {
                             );
                             if (time != null) {
                               setDialogState(() => selectedTime = time);
+                              await onDateTimeChanged();
                             }
                           },
                         ),
                       ],
                     ),
+                    if (isValidating)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 16.0),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else if (validationError != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 16.0),
+                        child: Text(
+                          validationError!,
+                          style: TextStyle(color: Theme.of(context).colorScheme.error),
+                        ),
+                      ),
                   ],
                 ),
               ),
               actions: [
                 TextButton(onPressed: () => Navigator.of(dialogContext).pop(false), child: const Text('Cancelar')),
                 FilledButton(
-                  onPressed: selectedService == null ? null : () => Navigator.of(dialogContext).pop(true),
+                  onPressed: selectedService == null || validationError != null || isValidating
+                      ? null
+                      : () => Navigator.of(dialogContext).pop(true),
                   child: const Text('Confirmar Reserva'),
                 ),
               ],
@@ -130,6 +218,7 @@ class _CarWashDetailsPageState extends State<CarWashDetailsPage> {
     );
 
     if (confirmed == true && selectedService != null) {
+      final Service serviceToBook = selectedService!;
       final bookingDateTime = DateTime(
         selectedDate.year,
         selectedDate.month,
@@ -142,7 +231,7 @@ class _CarWashDetailsPageState extends State<CarWashDetailsPage> {
         await _supabase.from('bookings').insert({
           'user_id': currentUser.id,
           'car_wash_id': widget.carWash.id,
-          'service_id': selectedService?.id,
+          'service_id': serviceToBook.id,
           'booking_time': bookingDateTime.toIso8601String(),
         });
 
@@ -158,7 +247,7 @@ class _CarWashDetailsPageState extends State<CarWashDetailsPage> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: const Text('Error al crear la reserva.'),
+              content: Text('Error al crear la reserva: $e'),
               backgroundColor: Theme.of(context).colorScheme.error,
             ),
           );
